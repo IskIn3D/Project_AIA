@@ -12,7 +12,7 @@ LLM_MODEL = os.getenv("LLM_MODEL")
 LLM_API_KEY = os.getenv("LLM_API_KEY")
 
 
-def chat(messages):
+def chat(messages, tools=None, tool_choice="auto", return_usage=False):
     if not LLM_BASE_URL or not LLM_MODEL or not LLM_API_KEY:
         raise RuntimeError("Не заданы настройки LLM в файле .env")
 
@@ -23,6 +23,10 @@ def chat(messages):
         "stream": False,
         "messages": messages
     }
+
+    if tools:
+        body["tools"] = tools
+        body["tool_choice"] = tool_choice
 
     request = urllib.request.Request(
         url,
@@ -38,7 +42,21 @@ def chat(messages):
         with urllib.request.urlopen(request, timeout=120) as response:
             result = json.loads(response.read().decode("utf-8"))
 
-        return result["choices"][0]["message"]["content"]
+        message = result["choices"][0]["message"]
+
+        if return_usage:
+            usage = result.get("usage", {})
+
+            return {
+                "message": message,
+                "usage": {
+                    "prompt_tokens": usage.get("prompt_tokens", 0),
+                    "completion_tokens": usage.get("completion_tokens", 0),
+                    "total_tokens": usage.get("total_tokens", 0)
+                }
+            }
+
+        return message
 
     except urllib.error.HTTPError as error:
         details = error.read().decode("utf-8", errors="replace")
