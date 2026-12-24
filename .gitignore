@@ -4,3 +4,6 @@ __pycache__/
 .env
 shop.db
 .pytest_cache/
+
+#Заметки
+notes.txt
