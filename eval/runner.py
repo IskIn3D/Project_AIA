@@ -59,11 +59,6 @@ def run_case(case, repeat_number):
     metrics = {}
     answers = []
 
-    confirmation_value = case.get("confirmation_callback", "нет")
-
-    def confirmation_callback(order_id, amount, reason):
-        return confirmation_value
-
     start_time = time.perf_counter()
 
     try:
@@ -100,7 +95,8 @@ def run_case(case, repeat_number):
                 "tool_calls_count": len(metrics.get("tool_calls", [])),
                 "elapsed_seconds": round(elapsed_seconds, 3)
             },
-            "tool_calls": metrics.get("tool_calls", [])
+            "tool_calls": metrics.get("tool_calls", []),
+            "trace": metrics.get("trace", [])
         }
 
     except Exception as error:
@@ -121,7 +117,8 @@ def run_case(case, repeat_number):
                 "tool_calls_count": len(metrics.get("tool_calls", [])),
                 "elapsed_seconds": round(elapsed_seconds, 3)
             },
-            "tool_calls": metrics.get("tool_calls", [])
+            "tool_calls": metrics.get("tool_calls", []),
+            "trace": metrics.get("trace", [])
         }
 
 

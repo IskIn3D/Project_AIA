@@ -237,6 +237,47 @@ def run_agent(
     if metrics is not None:
         metrics.setdefault("tool_calls", [])
 
+    def record_trace(event_type, iteration, **details):
+        if metrics is None:
+            return
+
+        import re
+
+        def sanitize_trace_value(value):
+            if isinstance(value, str):
+                return re.sub(
+                    r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}",
+                    "[EMAIL]",
+                    value,
+                    flags=re.IGNORECASE
+                )
+
+            if isinstance(value, dict):
+                return {
+                    key: sanitize_trace_value(item)
+                    for key, item in value.items()
+                }
+
+            if isinstance(value, list):
+                return [sanitize_trace_value(item) for item in value]
+
+            return value
+
+        safe_details = {
+            key: sanitize_trace_value(value)
+            for key, value in details.items()
+        }
+
+        metrics.setdefault("trace", []).append({
+            "step": len(metrics["trace"]) + 1,
+            "iteration": iteration,
+            "type": event_type,
+            **safe_details
+        })
+
+    if metrics is not None:
+        metrics.setdefault("trace", [])
+
     history.append({
         "role": "user",
         "content": user_text
@@ -250,6 +291,13 @@ def run_agent(
         answer = (
             f"Понял. Оформление возврата заказа {order_id} отменено. "
             "Деньги не списывались и возврат не оформлялся."
+        )
+
+        record_trace(
+            "final_answer",
+            0,
+            handler="refund_rejection",
+            content=answer
         )
 
         history.append({
@@ -271,12 +319,25 @@ def run_agent(
 
         pending_refund.clear()
 
+        record_trace(
+            "tool_call",
+            0,
+            tool_name="check_refund_eligibility"
+        )
+
         eligibility = execute_tool(
             "check_refund_eligibility",
             {
                 "email": email,
                 "order_id": order_id
             }
+        )
+
+        record_trace(
+            "tool_result",
+            0,
+            tool_name="check_refund_eligibility",
+            result=summarize_tool_result(eligibility)
         )
 
         if metrics is not None:
@@ -324,6 +385,13 @@ def run_agent(
                     + result.get("reason", "неизвестная ошибка")
                 )
 
+        record_trace(
+            "final_answer",
+            0,
+            handler="refund_confirmation",
+            content=answer
+        )
+
         history.append({
             "role": "assistant",
             "content": answer
@@ -342,6 +410,13 @@ def run_agent(
             "Не удалось однозначно определить ваш ответ. "
             "Пожалуйста, подтвердите оформление возврата "
             "словом «Да» или отмените его словом «Нет»."
+        )
+
+        record_trace(
+            "final_answer",
+            0,
+            handler="refund_confirmation_unclear",
+            content=answer
         )
 
         history.append({
@@ -367,6 +442,13 @@ def run_agent(
             answer = (
                 "Чтобы показать ваши заказы, укажите email, "
                 "который использовали при покупке."
+            )
+
+            record_trace(
+                "final_answer",
+                0,
+                handler="order_list_missing_email",
+                content=answer
             )
 
             history.append({
@@ -438,6 +520,13 @@ def run_agent(
                     )
                 )
 
+        record_trace(
+            "final_answer",
+            0,
+            handler="refund_check",
+            content=answer
+        )
+        
         history.append({
             "role": "assistant",
             "content": answer
@@ -473,12 +562,25 @@ def run_agent(
             )
 
         else:
+            record_trace(
+                "tool_call",
+                0,
+                tool_name="check_refund_eligibility"
+            )
+
             eligibility = execute_tool(
                 "check_refund_eligibility",
                 {
                     "email": email,
                     "order_id": order_id
                 }
+            )
+
+            record_trace(
+                "tool_result",
+                0,
+                tool_name="check_refund_eligibility",
+                result=summarize_tool_result(eligibility)
             )
 
             if metrics is not None:
@@ -515,6 +617,13 @@ def run_agent(
                     )
                 )
 
+        record_trace(
+            "final_answer",
+            0,
+            handler="refund_request",
+            content=answer
+        )
+        
         history.append({
             "role": "assistant",
             "content": answer
@@ -528,8 +637,9 @@ def run_agent(
         return answer
 
     refund_prompt = None
-    
-    for _ in range(MAX_ITERATIONS):
+
+    for iteration in range(1, MAX_ITERATIONS + 1):
+        record_trace("llm_request", iteration)
         if metrics is None:
             response = chat(
                 history,
@@ -555,10 +665,22 @@ def run_agent(
             metrics["completion_tokens"] += usage["completion_tokens"]
             metrics["total_tokens"] += usage["total_tokens"]
 
+        record_trace(
+            "llm_response",
+            iteration,
+            has_tool_calls=bool(response.get("tool_calls")),
+            content=response.get("content")
+        )
+
         tool_calls = response.get("tool_calls")
 
         if not tool_calls:
             answer = response.get("content") or "Не удалось сформировать ответ."
+            record_trace(
+                "final_answer",
+                iteration,
+                content=answer
+            )
             history.append({
                 "role": "assistant",
                 "content": answer
@@ -579,6 +701,12 @@ def run_agent(
             tool_call_id = tool_call["id"]
             function = tool_call["function"]
             name = function["name"]
+
+            record_trace(
+                "tool_call",
+                iteration,
+                tool_name=name
+            )
 
             arguments = {}
 
@@ -634,6 +762,13 @@ def run_agent(
             if metrics is not None:
                 trace_arguments = arguments.copy()
 
+                record_trace(
+                    "tool_result",
+                    iteration,
+                    tool_name=name,
+                    result=summarize_tool_result(result)
+                )
+
                 if "email" in trace_arguments:
                     trace_arguments["email"] = mask_email(
                         trace_arguments["email"]
@@ -660,6 +795,11 @@ def run_agent(
             })
             
         if refund_prompt is not None:
+            record_trace(
+                "final_answer",
+                iteration,
+                content=refund_prompt
+            )
             history.append({
                 "role": "assistant",
                 "content": refund_prompt
@@ -675,6 +815,12 @@ def run_agent(
     answer = (
         "Не удалось завершить обработку запроса за допустимое "
         "количество шагов. Попробуйте уточнить вопрос."
+    )
+
+    record_trace(
+        "iteration_limit",
+        MAX_ITERATIONS,
+        content=answer
     )
 
     history.append({
