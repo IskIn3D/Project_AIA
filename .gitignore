@@ -5,6 +5,7 @@ __pycache__/
 shop.db
 shop_test.db
 shop_eval_run.db
+shop_streamlit_test.db
 .pytest_cache/
 
 #Заметки
