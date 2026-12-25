@@ -1,13 +1,19 @@
+import os
 import sqlite3
 from pathlib import Path
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DB_PATH = BASE_DIR / "shop.db"
+
+
+def get_db_path():
+    return Path(
+        os.getenv("SHOP_DB_PATH", str(BASE_DIR / "shop.db"))
+    )
 
 
 def get_connection():
-    connection = sqlite3.connect(DB_PATH)
+    connection = sqlite3.connect(get_db_path())
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
 

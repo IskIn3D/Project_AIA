@@ -3,6 +3,8 @@ __pycache__/
 *.pyc
 .env
 shop.db
+shop_test.db
+shop_eval_run.db
 .pytest_cache/
 
 #Заметки
