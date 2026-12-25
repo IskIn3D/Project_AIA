@@ -6,6 +6,7 @@ shop.db
 shop_test.db
 shop_eval_run.db
 shop_streamlit_test.db
+shop_feedback_test.db
 .pytest_cache/
 
 #Заметки

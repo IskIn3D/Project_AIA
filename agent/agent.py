@@ -356,12 +356,25 @@ def run_agent(
                 + eligibility.get("reason", "Условия возврата не выполнены.")
             )
         else:
+            record_trace(
+                "tool_call",
+                0,
+                tool_name="create_refund"
+            )
+
             result = execute_tool(
                 "create_refund",
                 {
                     "email": email,
                     "order_id": order_id
                 }
+            )
+
+            record_trace(
+                "tool_result",
+                0,
+                tool_name="create_refund",
+                result=summarize_tool_result(result)
             )
 
             if metrics is not None:
@@ -375,10 +388,60 @@ def run_agent(
                 })
 
             if result.get("success"):
-                answer = (
-                    f"Возврат заказа {order_id} успешно оформлен. "
-                    f"Сумма возврата: {result['amount']}."
+                record_trace(
+                    "tool_call",
+                    0,
+                    tool_name="get_order_for_customer"
                 )
+
+                verification = execute_tool(
+                    "get_order_for_customer",
+                    {
+                        "email": email,
+                        "order_id": order_id
+                    }
+                )
+
+                verification_result = {
+                    "verified": (
+                        verification is not None
+                        and verification.get("status") == "refunded"
+                    ),
+                    "status": (
+                        verification.get("status")
+                        if verification else None
+                    )
+                }
+
+                record_trace(
+                    "tool_result",
+                    0,
+                    tool_name="get_order_for_customer",
+                    result=verification_result
+                )
+
+                if metrics is not None:
+                    metrics["tool_calls"].append({
+                        "tool_name": "get_order_for_customer",
+                        "arguments": {
+                            "email": mask_email(email),
+                            "order_id": order_id
+                        },
+                        "result": verification_result
+                    })
+
+                if verification_result["verified"]:
+                    answer = (
+                        f"Возврат заказа {order_id} успешно оформлен. "
+                        f"Сумма возврата: {result['amount']}."
+                    )
+                else:
+                    answer = (
+                        f"Инструмент сообщил об оформлении возврата "
+                        f"заказа {order_id}, но проверка базы данных "
+                        "не подтвердила изменение статуса. "
+                        "Не буду повторять операцию автоматически."
+                    )
             else:
                 answer = (
                     "Не удалось оформить возврат: "

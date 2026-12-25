@@ -124,3 +124,148 @@ def test_trace_records_deterministic_refund_request(monkeypatch):
 
     assert tool_result["result"]["eligible"] is True
     assert tool_result["result"]["amount"] == 7920
+
+
+def test_feedback_loop_confirms_refund_in_database(monkeypatch):
+    metrics = {}
+    tool_calls = []
+
+    def fake_execute_tool(name, arguments):
+        tool_calls.append(name)
+
+        if name == "check_refund_eligibility":
+            return {
+                "eligible": True,
+                "reason": "Курс ещё не начался",
+                "amount": 7920
+            }
+
+        if name == "create_refund":
+            return {
+                "success": True,
+                "order_id": "A-107",
+                "amount": 7920
+            }
+
+        if name == "get_order_for_customer":
+            return {
+                "id": "A-107",
+                "status": "refunded"
+            }
+
+        raise AssertionError(f"Неожиданный инструмент: {name}")
+
+    monkeypatch.setattr(
+        agent_module,
+        "execute_tool",
+        fake_execute_tool
+    )
+
+    history = [
+        {
+            "role": "system",
+            "content": "Тестовая системная инструкция"
+        }
+    ]
+
+    pending_refund = {
+        "email": "anna.belova@example.com",
+        "order_id": "A-107"
+    }
+
+    answer = agent_module.run_agent(
+        "Да",
+        history,
+        metrics,
+        pending_refund=pending_refund
+    )
+
+    assert "успешно оформлен" in answer
+
+    assert tool_calls == [
+        "check_refund_eligibility",
+        "create_refund",
+        "get_order_for_customer"
+    ]
+
+    verification = next(
+        event for event in metrics["trace"]
+        if event["type"] == "tool_result"
+        and event.get("tool_name") == "get_order_for_customer"
+    )
+
+    assert verification["result"]["verified"] is True
+    assert verification["result"]["status"] == "refunded"
+
+
+def test_feedback_loop_detects_unconfirmed_refund(monkeypatch):
+    metrics = {}
+    tool_calls = []
+
+    def fake_execute_tool(name, arguments):
+        tool_calls.append(name)
+
+        if name == "check_refund_eligibility":
+            return {
+                "eligible": True,
+                "reason": "Курс ещё не начался",
+                "amount": 7920
+            }
+
+        if name == "create_refund":
+            return {
+                "success": True,
+                "order_id": "A-107",
+                "amount": 7920
+            }
+
+        if name == "get_order_for_customer":
+            return {
+                "id": "A-107",
+                "status": "paid"
+            }
+
+        raise AssertionError(f"Неожиданный инструмент: {name}")
+
+    monkeypatch.setattr(
+        agent_module,
+        "execute_tool",
+        fake_execute_tool
+    )
+
+    history = [
+        {
+            "role": "system",
+            "content": "Тестовая системная инструкция"
+        }
+    ]
+
+    pending_refund = {
+        "email": "anna.belova@example.com",
+        "order_id": "A-107"
+    }
+
+    answer = agent_module.run_agent(
+        "Да",
+        history,
+        metrics,
+        pending_refund=pending_refund
+    )
+
+    assert "не подтвердила изменение статуса" in answer
+    assert "Не буду повторять операцию автоматически" in answer
+
+    assert tool_calls == [
+        "check_refund_eligibility",
+        "create_refund",
+        "get_order_for_customer"
+    ]
+
+    verification = next(
+        event for event in metrics["trace"]
+        if event["type"] == "tool_result"
+        and event.get("tool_name") == "get_order_for_customer"
+    )
+
+    assert verification["result"]["verified"] is False
+    assert verification["result"]["status"] == "paid"
